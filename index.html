@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Part sheet maker</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#111,#f4f4f0);--plane:light-dark(#d8d8d4,#30302e);--soft:light-dark(#595955,#b4b4ae);--line:light-dark(#85857f,#7b7b75);--bad:light-dark(#a51d00,#ff9d85)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:500;line-height:1.1;margin:0}
+input,select,textarea,button{font:inherit;color:inherit;min-height:44px;border-radius:3px}
+input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);padding:9px 11px}
+button{background:none;border:1px solid var(--ink);padding:9px 16px;cursor:pointer}
+button.main{background:#ffe600;border-color:#ffe600;color:#111;font-weight:600}
+:focus-visible{outline:3px solid light-dark(#111,#ffe600);outline-offset:2px}
+label{display:block;font-weight:500;font-size:15px}label>*{margin-top:4px;font-weight:400}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+main{display:grid;grid-template-columns:minmax(0,1fr);min-height:100vh}
+form{padding:28px max(5vw,16px);display:grid;gap:18px;align-content:start}
+h1{font-size:34px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px}
+.link{border-top:1px solid var(--line);padding-top:16px;display:grid;gap:12px}
+.link header{display:flex;justify-content:space-between;align-items:center}
+.link header button{border-color:transparent;text-decoration:underline;padding-inline:8px}
+.msg{margin:0;font-size:15px;color:var(--soft)}.msg.bad{color:var(--bad)}.msg:empty{display:none}
+.acts{display:flex;flex-wrap:wrap;gap:10px}
+.desk{background:var(--plane);padding:28px max(4vw,16px)}
+@media(min-width:900px){main{grid-template-columns:minmax(380px,5fr) 7fr}form{padding:36px}.desk{padding:36px}.paper{position:sticky;top:36px}}
+</style>
+<main>
+<form id="form" autocomplete="off">
+<h1>Part sheet maker</h1>
+<div class="two">
+<label>Part<select id="part"></select></label>
+<label id="customWrap" hidden>Part name<input id="custom" placeholder="Left hinge cover"></label>
+<label>Device (optional)<input id="device" placeholder="HP Envy x360 15"></label>
+<label>Part number<input id="pn" aria-required="true" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase"></label>
+</div>
+<div id="links" style="display:grid;gap:18px"></div>
+<div><button type="button" id="add">Add another link</button></div>
+<label>Note for the client (optional)<textarea id="note" rows="2"></textarea></label>
+<div class="acts"><button type="button" class="main" id="print">Print</button><button type="button" id="clear">Clear sheet</button></div>
+<p class="msg" id="status" role="status"></p>
+<datalist id="stores"></datalist>
+</form>
+<style>
+.paper{background:#fff;color:#111;color-scheme:light;max-width:720px;margin-inline:auto;padding:clamp(20px,5vw,48px);box-shadow:0 2px 0 #0003;overflow-wrap:anywhere}
+.paper h2{font-size:clamp(28px,4vw,38px)}
+.paper .top{text-align:right;font-size:14px;margin-bottom:16px}
+.paper p{margin:6px 0 0}
+.offer{display:grid;grid-template-columns:minmax(0,1fr) clamp(104px,26%,140px);gap:28px;align-items:center;padding-block:28px;break-inside:avoid}
+.buy{margin-top:44px;border-bottom:2px solid #111}
+.buy h3.head{font-size:18px;font-weight:600;padding-bottom:10px;border-bottom:2px solid #111}
+.offer+.offer{border-top:1px solid #a9a9a3}
+.offer h3{font-size:22px}.offer .price{font-size:26px;font-weight:600}
+.oem{display:inline-block;background:#111;color:#fff;font-size:13px;font-weight:600;line-height:1;padding:4px 7px;border-radius:3px;vertical-align:3px;margin-left:4px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.offer a{color:#111;font-size:13px}
+.offer svg{width:100%;height:auto;display:block}
+.blank{color:#595955}
+.paper small{display:block;margin-top:20px;font-size:13px}
+@page{size:letter;margin:.6in}
+@media print{:root{color-scheme:light}body{background:#fff}form{display:none!important}main{display:block;min-height:0}.desk{background:none;padding:0}.paper{position:static;box-shadow:none;padding:0;max-width:none}}
+</style>
+<section class="desk" aria-label="Printout preview"><div class="paper" id="paper"></div></section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const OTHER='Other (type it in)';
+const PARTS=['Battery','Charger / AC adapter','Screen','Keyboard','Trackpad','SSD','Memory (RAM)','Cooling fan','Charging port','Hinges','Speakers',OTHER];
+
+// Store names, keyed by the main part of the domain
+const STORES={amazon:'Amazon',ifixit:'iFixit',hp:'HP',asus:'ASUS',dell:'Dell',lenovo:'Lenovo',acer:'Acer',apple:'Apple',microsoft:'Microsoft',samsung:'Samsung',msi:'MSI',razer:'Razer',lg:'LG',dynabook:'Dynabook',toshiba:'Toshiba',sony:'Sony',google:'Google',gigabyte:'Gigabyte',ebay:'eBay',newegg:'Newegg',bestbuy:'Best Buy',walmart:'Walmart',batteriesplus:'Batteries Plus','parts-people':'Parts-People',encompass:'Encompass'};
+// Full hosts, including short links that only one store uses
+const HOSTS={'a.co':'Amazon','amzn.to':'Amazon','amzn.com':'Amazon','amzn.eu':'Amazon','amzn.asia':'Amazon','dell.to':'Dell','lnv.gy':'Lenovo','ebay.us':'eBay','frame.work':'Framework'};
+// Device makers: links to their own stores get the OEM tag on the printout
+const OEM=new Set('hp asus dell lenovo acer apple microsoft samsung msi razer lg dynabook toshiba sony google gigabyte framework'.split(' '));
+const isOem=store=>OEM.has(store.trim().toLowerCase());
+const SHORT=new Set('bit.ly tinyurl.com t.co goo.gl ow.ly is.gd v.gd buff.ly rebrand.ly cutt.ly rb.gy shorturl.at t.ly tiny.cc s.id lnkd.in bl.ink tiny.one qr.ae shorter.me'.split(' '));
+const baseOf=h=>{const p=h.split('.');let i=p.length-2;if(p.length>2&&/^(co|com|net|org)$/.test(p[i])&&p[p.length-1].length===2)i--;return p[i]};
+
+function readLink(raw){
+  raw=raw.trim();if(!raw)return{state:'empty'};
+  let u;
+  try{u=new URL(/^[a-z][\w+.-]*:/i.test(raw)?raw:'https://'+raw)}catch{return{state:'bad'}}
+  if(!/^https?:$/.test(u.protocol)||!/\.[a-z][a-z0-9-]+$/i.test(u.hostname))return{state:'bad'};
+  // Redirect wrappers that carry the real address inside them
+  for(let i=0;i<3;i++){
+    const h=u.hostname,q=u.searchParams;
+    const inner=/(^|\.)google\.[a-z.]+$/.test(h)&&u.pathname==='/url'?q.get('q')||q.get('url'):/^lm?\.facebook\.com$/.test(h)?q.get('u'):/safelinks\.protection\.outlook\.com$/.test(h)?q.get('url'):null;
+    if(!inner)break;
+    try{const n=new URL(inner);if(!/^https?:$/.test(n.protocol))break;u=n}catch{break}
+  }
+  const host=u.hostname.replace(/^www\./,''),base=baseOf(host);
+  const asin=base==='amazon'&&u.pathname.match(/\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})(?=\/|$)/i);
+  if(asin){
+    const n=new URL('/dp/'+asin[1].toUpperCase(),u.origin);
+    for(const k of['tag','smid'])if(u.searchParams.get(k))n.searchParams.set(k,u.searchParams.get(k));
+    u=n;
+  }else{
+    const drop=[...u.searchParams.keys()].filter(k=>/^(utm_.*|gclid|gbraid|wbraid|fbclid|msclkid|mc_[ce]id|gad_source|gad_campaignid)$/i.test(k));
+    drop.forEach(k=>u.searchParams.delete(k));
+  }
+  if(SHORT.has(host))return{state:'short',url:u.href,host};
+  const known=HOSTS[host]||STORES[base];
+  return{state:'ok',url:u.href,host,known:!!known,store:known||base[0].toUpperCase()+base.slice(1)};
+}
+const money=s=>{s=s.trim();const n=s.replace(/^\$/,'').replace(/,/g,'').trim();return/^\d+(\.\d+)?$|^\.\d+$/.test(n)?'$'+Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):s};
+function qrOf(url){for(const l of['M','L'])try{const q=qrcode(0,l);q.addData(url);q.make();return q}catch{}return null}
+function runs(q,f){const n=q.getModuleCount();for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(q.isDark(y,x)){let w=1;while(x+w<n&&q.isDark(y,x+w))w++;f(x,y,w);x+=w}}
+function qrSvg(url){const q=qrOf(url);if(!q)return'';let d='';runs(q,(x,y,w)=>d+=`M${x} ${y}h${w}v1h-${w}z`);const n=q.getModuleCount();return`<svg viewBox="0 0 ${n} ${n}" role="img" aria-label="QR code for this link" shape-rendering="crispEdges"><path d="${d}" fill="#000"/></svg>`}
+
+const FIELDS=['part','custom','device','pn','note'];
+const blankLink=()=>({raw:'',price:'',store:'',auto:true});
+let S={part:'Battery',custom:'',device:'',pn:'',note:'',links:[blankLink()]},undo=null;
+try{localStorage.removeItem('part-sheet-shop')}catch{}
+
+const partName=()=>S.part===OTHER?S.custom.trim():S.part;
+const today=()=>new Date().toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});
+const offers=()=>S.links.map(l=>({l,r:readLink(l.raw)})).filter(o=>o.r.url).map(({l,r})=>({url:r.url,store:l.store.trim(),oem:isOem(l.store),price:money(l.price)}));
+const title=()=>partName()?'Replacement '+(/^[A-Z]{2}/.test(partName())?partName():partName()[0].toLowerCase()+partName().slice(1)):'Replacement part';
+const PRICE_NOTE=()=>`Prices as of ${today()}. Stores can change them at any time.`;
+
+function preview(){
+  const o=offers();
+  $('paper').innerHTML=`<div class="top">${esc(today())}</div>
+<h2>${esc(title())}</h2>${S.device.trim()?`<p>For ${esc(S.device.trim())}</p>`:''}${S.pn.trim()?`<p>Part number: ${esc(S.pn.trim())}</p>`:''}
+<div class="buy"><h3 class="head">Where to buy</h3>${o.length?o.map(x=>`<div class="offer"><div><h3>${esc(x.store||'Store not named')}${x.oem?' <span class="oem">OEM</span>':''}</h3><p class="price">${esc(x.price||'Price not entered')}</p><p><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.url)}</a></p></div><div>${qrSvg(x.url)}</div></div>`).join(''):'<div class="offer"><p class="blank">Paste a link and the store, price and QR code show up here.</p></div>'}</div>
+${S.note.trim()?`<p style="white-space:pre-wrap;margin-top:20px">${esc(S.note.trim())}</p>`:''}${o.length?`<small>To buy, scan a code with your phone camera. ${esc(PRICE_NOTE())}</small>`:''}`;
+}
+function linkMsg(i){
+  const l=S.links[i],r=readLink(l.raw),m=$('msg'+i);
+  m.className='msg'+(r.state==='bad'?' bad':'');
+  m.textContent=r.state==='bad'?"That doesn't look like a web link.":r.state==='short'?`${r.host} hides the store, and this page can't open it to look. Pick the store below, or paste the full link.`:r.state==='ok'&&!r.known&&l.auto?`Store name guessed from ${r.host}. Fix it if needed.`:'';
+}
+function drawLinks(){
+  $('links').innerHTML=S.links.map((l,i)=>`<div class="link"><header><h3>${S.links.length>1?'Link '+(i+1):'Purchase link'}</h3>${S.links.length>1?`<button type="button" data-rm="${i}" aria-label="Remove link ${i+1}">Remove</button>`:''}</header>
+<label>Item link<input id="raw${i}" data-i="${i}" data-k="raw" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="Paste the link"></label><p class="msg" id="msg${i}"></p>
+<div class="two"><label>Store<input id="store${i}" data-i="${i}" data-k="store" list="stores" placeholder="Fills in from the link"></label><label>Price<input id="price${i}" data-i="${i}" data-k="price" inputmode="decimal" placeholder="$0.00"></label></div></div>`).join('');
+  S.links.forEach((l,i)=>{for(const k of['raw','store','price'])$(k+i).value=l[k];linkMsg(i)});
+}
+function drawAll(){FIELDS.forEach(k=>$(k).value=S[k]);$('customWrap').hidden=S.part!==OTHER;drawLinks();preview()}
+const say=t=>$('status').textContent=t;
+
+$('part').innerHTML=PARTS.map(p=>`<option>${p}</option>`).join('');
+$('stores').innerHTML=['Amazon','iFixit','HP','Dell','ASUS','Lenovo','Acer','Apple','Microsoft','Samsung','MSI','Razer'].map(s=>`<option value="${s}">`).join('');
+$('form').addEventListener('submit',e=>e.preventDefault());
+$('form').addEventListener('input',e=>{
+  const t=e.target,k=t.dataset.k;say('');
+  if(k){
+    const i=+t.dataset.i,l=S.links[i];l[k]=t.value;
+    if(k==='store')l.auto=!t.value.trim();
+    if(k==='raw'&&l.auto){l.store=readLink(l.raw).store||'';$('store'+i).value=l.store}
+    linkMsg(i);
+  }else{S[t.id]=t.id==='pn'?t.value.toUpperCase():t.value;if(t.id==='part'){$('customWrap').hidden=S.part!==OTHER;if(S.part===OTHER)$('custom').focus()}}
+  preview();
+});
+$('links').addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(b){S.links.splice(+b.dataset.rm,1);drawLinks();preview();$('add').focus()}});
+$('add').addEventListener('click',()=>{S.links.push(blankLink());drawLinks();$('raw'+(S.links.length-1)).focus()});
+$('clear').addEventListener('click',()=>{
+  if(undo){S=undo;undo=null}else{undo=S;S={part:'Battery',custom:'',device:'',pn:'',note:'',links:[blankLink()]}}
+  drawAll();$('clear').textContent=undo?'Undo clear':'Clear sheet';
+});
+$('form').addEventListener('input',()=>{if(undo){undo=null;$('clear').textContent='Clear sheet'}});
+
+function ready(){
+  let bad='',id='';
+  if(!partName()){bad='Type the part name first.';id='custom'}
+  else if(!S.pn.trim()){bad='Enter the part number first.';id='pn'}
+  S.links.forEach((l,i)=>{
+    if(bad)return;const r=readLink(l.raw),used=l.raw.trim()||l.price.trim()||l.store.trim();
+    if(!used&&(i||offers().length))return;
+    if(!r.url){bad=r.state==='bad'?'One link needs fixing first.':'Paste an item link first.';id='raw'+i}
+    else if(!l.store.trim()){bad='Enter the store name first.';id='store'+i}
+    else if(!l.price.trim()){bad='Enter the price first.';id='price'+i}
+    else if(!qrOf(r.url)){bad='That link is too long for a QR code. Try a shorter one.';id='raw'+i}
+  });
+  if(bad){say(bad);$(id).focus()}return!bad;
+}
+// Browsers suggest the page title as the file name when printing to PDF
+const pageTitle=document.title;
+$('print').addEventListener('click',()=>{
+  if(!ready())return;
+  document.title=[S.device.trim(),partName(),'part sheet'].filter(Boolean).join(' ');
+  window.print();
+});
+window.addEventListener('afterprint',()=>document.title=pageTitle);
+drawAll();
+}
+</script>
+</body>
+</html>
