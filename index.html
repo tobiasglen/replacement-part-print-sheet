@@ -114,6 +114,37 @@ function readLink(raw){
   const known=HOSTS[host]||STORES[base];
   return{state:'ok',url:u.href,host,known:!!known,store:known||base[0].toUpperCase()+base.slice(1)};
 }
+
+// Address of the Worker that looks up short links, such as 'https://name.workers.dev/'. Empty turns lookups off.
+const RESOLVER='https://part-sheet-resolver.bumpy-peta.workers.dev';
+// Results by link: the store link's details, 'other' (not a short link) or 'fail'
+const found=new Map(),busy=new Set();
+// readLink plus any lookup result. The url stays the short link, so the QR code stays simple.
+function linkInfo(raw){
+  const r=readLink(raw);
+  if(!RESOLVER||r.state!=='ok'||r.known||new URL(r.url).pathname==='/')return r;
+  const f=found.get(r.url);
+  if(f==='other')return r;
+  if(!f||f==='fail')return{state:f||'wait',url:r.url,host:r.host};
+  return{...f,url:r.url};
+}
+async function resolve(url){
+  try{
+    const res=await fetch(RESOLVER+'?url='+encodeURIComponent(url),{signal:AbortSignal.timeout(8000)}),d=await res.json();
+    if(d.error==='unsupported')return'other';
+    const t=readLink(d.url||'');return t.url?t:'fail';
+  }catch{return'fail'}
+}
+function lookup(l){
+  const {state,url}=linkInfo(l.raw);if(state!=='wait')return;
+  setTimeout(async()=>{
+    if(readLink(l.raw).url!==url||found.has(url)||busy.has(url))return;
+    busy.add(url);found.set(url,await resolve(url));busy.delete(url);
+    S.links.forEach((l,i)=>{if(readLink(l.raw).url===url){fillStore(i);linkMsg(i)}});
+    preview();say('');
+  },400);
+}
+function fillStore(i){const l=S.links[i];if(l.auto)$('store'+i).value=l.store=linkInfo(l.raw).store||''}
 const money=s=>{s=s.trim();const n=s.replace(/^\$/,'').replace(/,/g,'').trim();return/^\d+(\.\d+)?$|^\.\d+$/.test(n)?'$'+Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):s};
 function qrOf(url){for(const l of['M','L'])try{const q=qrcode(0,l);q.addData(url);q.make();return q}catch{}return null}
 function runs(q,f){const n=q.getModuleCount();for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(q.isDark(y,x)){let w=1;while(x+w<n&&q.isDark(y,x+w))w++;f(x,y,w);x+=w}}
@@ -126,7 +157,7 @@ try{localStorage.removeItem('part-sheet-shop')}catch{}
 
 const partName=()=>S.part===OTHER?S.custom.trim():S.part;
 const today=()=>new Date().toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});
-const offers=()=>S.links.map(l=>({l,r:readLink(l.raw)})).filter(o=>o.r.url).map(({l,r})=>({url:r.url,store:l.store.trim(),oem:isOem(l.store),price:money(l.price)}));
+const offers=()=>S.links.map(l=>({l,r:linkInfo(l.raw)})).filter(o=>o.r.url).map(({l,r})=>({url:r.url,store:l.store.trim(),oem:isOem(l.store),price:money(l.price)}));
 const title=()=>partName()?'Replacement '+(/^[A-Z]{2}/.test(partName())?partName():partName()[0].toLowerCase()+partName().slice(1)):'Replacement part';
 const PRICE_NOTE=()=>`Prices as of ${today()}. Stores can change them at any time.`;
 
@@ -138,15 +169,15 @@ function preview(){
 ${S.note.trim()?`<p style="white-space:pre-wrap;margin-top:20px">${esc(S.note.trim())}</p>`:''}${o.length?`<small>To buy, scan a code with your phone camera. ${esc(PRICE_NOTE())}</small>`:''}`;
 }
 function linkMsg(i){
-  const l=S.links[i],r=readLink(l.raw),m=$('msg'+i);
+  const l=S.links[i],r=linkInfo(l.raw),m=$('msg'+i);
   m.className='msg'+(r.state==='bad'?' bad':'');
-  m.textContent=r.state==='bad'?"That doesn't look like a web link.":r.state==='short'?`${r.host} hides the store, and this page can't open it to look. Pick the store below, or paste the full link.`:r.state==='ok'&&!r.known&&l.auto?`Store name guessed from ${r.host}. Fix it if needed.`:'';
+  m.textContent=r.state==='bad'?"That doesn't look like a web link.":r.state==='wait'?'Looking up the store...':r.state==='fail'?"Couldn't look up the store. Enter it below.":r.state==='short'?`${r.host} hides the store, and this page can't open it to look. Pick the store below, or paste the full link.`:r.state==='ok'&&!r.known&&l.auto?`Store name guessed from ${r.host}. Fix it if needed.`:'';
 }
 function drawLinks(){
   $('links').innerHTML=S.links.map((l,i)=>`<div class="link"><header><h3>${S.links.length>1?'Link '+(i+1):'Purchase link'}</h3>${S.links.length>1?`<button type="button" data-rm="${i}" aria-label="Remove link ${i+1}">Remove</button>`:''}</header>
 <label>Item link<input id="raw${i}" data-i="${i}" data-k="raw" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="Paste the link"></label><p class="msg" id="msg${i}"></p>
 <div class="two"><label>Store<input id="store${i}" data-i="${i}" data-k="store" list="stores" placeholder="Fills in from the link"></label><label>Price<input id="price${i}" data-i="${i}" data-k="price" inputmode="decimal" placeholder="$0.00"></label></div></div>`).join('');
-  S.links.forEach((l,i)=>{for(const k of['raw','store','price'])$(k+i).value=l[k];linkMsg(i)});
+  S.links.forEach((l,i)=>{for(const k of['raw','store','price'])$(k+i).value=l[k];fillStore(i);linkMsg(i)});
 }
 function drawAll(){FIELDS.forEach(k=>$(k).value=S[k]);$('customWrap').hidden=S.part!==OTHER;drawLinks();preview()}
 const say=t=>$('status').textContent=t;
@@ -159,7 +190,7 @@ $('form').addEventListener('input',e=>{
   if(k){
     const i=+t.dataset.i,l=S.links[i];l[k]=t.value;
     if(k==='store')l.auto=!t.value.trim();
-    if(k==='raw'&&l.auto){l.store=readLink(l.raw).store||'';$('store'+i).value=l.store}
+    if(k==='raw'){const u=readLink(l.raw).url;if(found.get(u)==='fail')found.delete(u);fillStore(i);lookup(l)}
     linkMsg(i);
   }else{S[t.id]=t.id==='pn'?t.value.toUpperCase():t.value;if(t.id==='part'){$('customWrap').hidden=S.part!==OTHER;if(S.part===OTHER)$('custom').focus()}}
   preview();
@@ -177,10 +208,10 @@ function ready(){
   if(!partName()){bad='Type the part name first.';id='custom'}
   else if(!S.pn.trim()){bad='Enter the part number first.';id='pn'}
   S.links.forEach((l,i)=>{
-    if(bad)return;const r=readLink(l.raw),used=l.raw.trim()||l.price.trim()||l.store.trim();
+    if(bad)return;const r=linkInfo(l.raw),used=l.raw.trim()||l.price.trim()||l.store.trim();
     if(!used&&(i||offers().length))return;
     if(!r.url){bad=r.state==='bad'?'One link needs fixing first.':'Paste an item link first.';id='raw'+i}
-    else if(!l.store.trim()){bad='Enter the store name first.';id='store'+i}
+    else if(!l.store.trim()){bad=r.state==='wait'?'Still looking up the store. Try again in a moment, or enter it.':'Enter the store name first.';id='store'+i}
     else if(!l.price.trim()){bad='Enter the price first.';id='price'+i}
     else if(!qrOf(r.url)){bad='That link is too long for a QR code. Try a shorter one.';id='raw'+i}
   });
